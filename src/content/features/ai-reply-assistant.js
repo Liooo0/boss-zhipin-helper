@@ -126,8 +126,7 @@ export class AIReplyAssistant {
     };
 
     const sel = [
-      '.job-detail-section', '.job-desc', '.job-detail-text',
-      '.detail-bottom-text', '[class*="job-desc"]', '[class*="job-detail"]',
+      ...SELECTORS.jobDetail.jobDescription,
       // 智联招聘
       '.position-detail', '.position-description', '[class*="description"]',
       '.position-content', '.detail-content', '[class*="detail-content"]',
@@ -143,9 +142,9 @@ export class AIReplyAssistant {
 
     if (!desc) return null;
 
-    const posEl = findElement(SELECTORS.jobDetail?.positionName) || document.querySelector('h1, .job-title h1, .name h1');
-    const compEl = findElement(SELECTORS.jobDetail?.companyName) || document.querySelector('.company-name, .company-info a');
-    const salEl = findElement(SELECTORS.jobDetail?.salary) || document.querySelector('.salary, [class*="salary"]');
+    const posEl = findElement(SELECTORS.jobDetail.positionName);
+    const compEl = findElement(SELECTORS.jobDetail.companyName);
+    const salEl = findElement(SELECTORS.jobDetail.salary);
 
     return {
       positionName: (posEl?.textContent || '').trim().substring(0, 50),

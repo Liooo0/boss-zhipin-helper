@@ -375,8 +375,44 @@ export const SELECTORS = {
         '.position-salary, .job-salary, [class*="salary"]',
       ],
     },
+    // zhaopin 详情面板与通用选择器复用顶层兜底
+    searchDetail: null,
+    common: null,
   },
 };
+
+// ==================== 平台适配 ====================
+
+/**
+ * 解析当前平台
+ * @param {string} [url] - URL,默认取 window.location.href
+ * @returns {'boss'|'zhaopin'}
+ */
+export function resolvePlatform(url) {
+  const u = (url || (typeof window !== 'undefined' ? window.location.href : '')).toLowerCase();
+  if (u.includes('zhaopin.cn') || u.includes('zhaopin.com')) return 'zhaopin';
+  return 'boss';
+}
+
+/**
+ * 获取当前平台对应的选择器命名空间。
+ * 平台命名空间缺失的 section(如 zhaopin 的 searchDetail/common)自动回退到顶层。
+ * 新增平台时: 在 SELECTORS 下加同名命名空间,并在 _platformMap 加一行即可。
+ * @param {string} [url]
+ * @returns {object} 平台选择器(缺省段回退顶层)
+ */
+export function getSelectors(url) {
+  const platform = resolvePlatform(url);
+  if (platform === 'zhaopin') {
+    const ns = SELECTORS.zhaopin;
+    return new Proxy({}, {
+      get(_, key) {
+        return ns[key] != null ? ns[key] : SELECTORS[key];
+      },
+    });
+  }
+  return SELECTORS;
+}
 
 /**
  * 在指定上下文中尝试所有选择器策略，找到第一个匹配的元素
