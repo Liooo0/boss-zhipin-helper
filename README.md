@@ -138,6 +138,15 @@ boss-zhipin-helper/
 └── lib/                          # 第三方库 (pdf.js)
 ```
 
+## 🧪 测试与发布
+
+```bash
+node --test tests/*.test.js   # 26 用例: 消息协议 / 模板引擎 / 平台选择器回退链(无需 Chrome)
+```
+
+- GitHub Actions:每次 push / PR 自动跑全部测试
+- 发布:打 tag(`v1.1.0` 等)→ Actions 自动跑测试 → 打包 zip → 生成 GitHub Release
+
 ## 📄 License
 
 MIT — 随意使用、修改、商用。保留原作者标注即可。
