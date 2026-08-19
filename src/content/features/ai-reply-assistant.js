@@ -724,7 +724,7 @@ export class AIReplyAssistant {
   async _callAI(userMessage, apiKey) {
     const provider = this.userSettings.aiProvider || 'deepseek';
     const endpoint = getAIEndpoint(provider);
-    const model = provider === 'mimo' ? 'mimo-v2.5-pro' : 'deepseek-chat';
+    const model = provider === 'mimo' ? 'mimo-v2.5-pro' : 'deepseek-v4-flash';
 
     const controller = new AbortController();
     // MiMo 推理模型需要更长时间（推理+生成两步），DeepSeek 15s 足够
