@@ -2,8 +2,18 @@
 
 > 自动生成招呼语、AI 对话辅助回复、智能岗位管理。让你的求职效率翻倍。
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Chrome MV3](https://img.shields.io/badge/Chrome-MV3-green)](https://developer.chrome.com/docs/extensions/mv3/)
+<p align="center">
+  <b>🌐 AI 智能求职全链路套件 (Job Intelligence Suite)</b><br>
+  <b>🧩 浏览器扩展 (JD即时提炼/AI回复)</b>
+  &nbsp;•&nbsp;
+  <a href="https://github.com/Liooo0/job-hunter">🎯 Job Hunter (规则引擎/精准拟真投递)</a>
+  &nbsp;•&nbsp;
+  <a href="https://github.com/Liooo0/jobintel-dashboard">📊 决策仪表盘 (3万+投递数据复盘)</a>
+</p>
+
+[![Suite: Job Intelligence](https://img.shields.io/badge/Suite-Job_Intelligence-6366f1?style=flat-square)](https://github.com/Liooo0)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Chrome MV3](https://img.shields.io/badge/Chrome-MV3-green?style=flat-square)](https://developer.chrome.com/docs/extensions/mv3/)
 
 ## 🎯 解决什么问题
 
