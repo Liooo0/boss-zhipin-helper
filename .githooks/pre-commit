@@ -1,0 +1,6 @@
+#!/bin/sh
+# public-repo-guard 内容门（由 ~/.hermes/tools/guard_sync.sh 统一下发，勿在仓库内直接改）
+cd "$(git rev-parse --show-toplevel)" || exit 1
+if [ -f scripts/public_repo_guard.py ]; then
+  PYTHONPATH="" /usr/bin/python3 scripts/public_repo_guard.py || exit 1
+fi

@@ -14,6 +14,7 @@
       { JobBadgeInjector },
       { AIReplyAssistant },
       { DebugPanel },
+      { CompanyRiskBadgeInjector },
       { PAGE_TYPES },
       { MSG, SOURCE, buildMessage },
       { sendToBackground },
@@ -25,6 +26,7 @@
       import(chrome.runtime.getURL('src/content/features/job-badge-injector.js')),
       import(chrome.runtime.getURL('src/content/features/ai-reply-assistant.js')),
       import(chrome.runtime.getURL('src/content/features/debug-panel.js')),
+      import(chrome.runtime.getURL('src/content/features/company-risk-badge.js')),
       import(chrome.runtime.getURL('src/shared/constants.js')),
       import(chrome.runtime.getURL('src/shared/message-protocol.js')),
       import(chrome.runtime.getURL('src/shared/utils.js')),
@@ -124,6 +126,17 @@
           const badgeInjector = new JobBadgeInjector(this.pageInfo, this.observerManager);
           badgeInjector.initialize();
           this.features.push(badgeInjector);
+        }
+
+        // 公司避坑与风险提示徽章（只读消费方，全流程静默降级）
+        if (pageType === PAGE_TYPES.JOB_LIST || pageType === PAGE_TYPES.CANDIDATE_HOME || pageType === PAGE_TYPES.JOB_DETAIL) {
+          try {
+            const riskInjector = new CompanyRiskBadgeInjector(this.pageInfo, this.observerManager);
+            riskInjector.initialize();
+            this.features.push(riskInjector);
+          } catch (e) {
+            console.debug('[BossHelper] CompanyRiskBadgeInjector init failed:', e);
+          }
         }
 
         console.log('[BossHelper] Features initialized:', this.features.map(f => f.constructor.name));

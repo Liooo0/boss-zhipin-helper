@@ -61,7 +61,8 @@
       "resources": [
         "src/**/*.js",
         "src/**/*.css",
-        "lib/**"
+        "lib/**",
+        "datasets/public/blacklist.json"
       ],
       "matches": [
         "https://*.boss.cn/*",
