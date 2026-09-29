@@ -173,7 +173,7 @@ async function callDeepSeekForResume(resumeText, apiKey, provider = 'deepseek') 
   const text = resumeText.length > maxLen ? resumeText.substring(0, maxLen) : resumeText;
 
   const endpoint = provider === 'mimo' ? 'https://api.xiaomimimo.com/v1/chat/completions' : 'https://api.deepseek.com/chat/completions';
-  const model = provider === 'mimo' ? 'mimo-v2.5-pro' : 'deepseek-v4-flash';
+  const model = provider === 'mimo' ? 'mimo-v2.5-pro' : 'deepseek-flash';
 
   const resp = await fetch(endpoint, {
     method: 'POST',
