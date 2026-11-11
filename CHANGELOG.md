@@ -4,6 +4,12 @@
 
 ### Added
 
+- README 界面截图（弹窗 / 设置页，干净环境实测截取）
+
+## [1.0.2] - 2026-11-12
+
+### Added
+
 - **平台选择器适配层**: `dom-selectors.js` 新增 `resolvePlatform()` / `getSelectors()`
   - 按 URL 自动解析平台(boss / zhaopin),业务代码无需手动分支
   - zhaopin 命名空间缺失的 section(详情面板/通用)自动回退到顶层定义

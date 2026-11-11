@@ -8,7 +8,7 @@
   &nbsp;•&nbsp;
   <a href="https://github.com/Liooo0/job-hunter">🎯 Job Hunter (规则引擎/精准拟真投递)</a>
   &nbsp;•&nbsp;
-  <a href="https://github.com/Liooo0/jobintel-dashboard">📊 决策仪表盘 (3万+投递数据复盘)</a>
+  <a href="https://github.com/Liooo0/jobintel-dashboard">📊 决策仪表盘 (4.7 万条岗位判定复盘)</a>
 </p>
 
 [![Suite: Job Intelligence](https://img.shields.io/badge/Suite-Job_Intelligence-6366f1?style=flat-square)](https://github.com/Liooo0)
@@ -38,6 +38,14 @@
 - **岗位管理** — 自动保存浏览过的职位，支持置顶、搜索、删除
 - **简历解析** — 上传 PDF 简历，AI 提取信息用于生成更精准的回复
 - **数据面板** — 投递记录、沟通统计、面试率，支持 JSON 导出
+
+## 📸 界面截图
+
+| 弹窗（投递统计 + 功能开关） | 设置页（简历解析 + 个人信息） |
+|---|---|
+| <img src="docs/screenshots/popup.png" width="280" alt="弹窗：今日投递/消息/回复率统计与功能开关"> | <img src="docs/screenshots/options.png" width="420" alt="设置页：PDF 简历上传与个人信息设置"> |
+
+*以上为干净环境的真实截图：扩展本地运行，数据只存浏览器 `chrome.storage`，不上传任何服务器。*
 - **双模式回复** — 专业模式 / 拟人模式自由切换
 - **双模型支持** — DeepSeek / MiMo 2.5
 - **多平台适配** — BOSS直聘 (boss.cn / zhipin.com) + 智联招聘 (zhaopin.com)
