@@ -15,6 +15,7 @@
       { AIReplyAssistant },
       { DebugPanel },
       { CompanyRiskBadgeInjector },
+      { JobScoreHud },
       { PAGE_TYPES },
       { MSG, SOURCE, buildMessage },
       { sendToBackground },
@@ -27,6 +28,7 @@
       import(chrome.runtime.getURL('src/content/features/ai-reply-assistant.js')),
       import(chrome.runtime.getURL('src/content/features/debug-panel.js')),
       import(chrome.runtime.getURL('src/content/features/company-risk-badge.js')),
+      import(chrome.runtime.getURL('src/content/features/job-score-hud.js')),
       import(chrome.runtime.getURL('src/shared/constants.js')),
       import(chrome.runtime.getURL('src/shared/message-protocol.js')),
       import(chrome.runtime.getURL('src/shared/utils.js')),
@@ -89,6 +91,8 @@
         } catch {
           this.featureFlags = {
             jobBadges: true,
+            jobScoreHud: true,
+            autoCaptureBrowse: false,
             messageClassification: true,
             appTracking: true,
           };
@@ -136,6 +140,18 @@
             this.features.push(riskInjector);
           } catch (e) {
             console.debug('[BossHelper] CompanyRiskBadgeInjector init failed:', e);
+          }
+        }
+
+        // 岗位分级与红线灰显 HUD
+        if (this.featureFlags.jobScoreHud !== false &&
+            (pageType === PAGE_TYPES.JOB_LIST || pageType === PAGE_TYPES.CANDIDATE_HOME || pageType === PAGE_TYPES.JOB_DETAIL)) {
+          try {
+            const scoreHud = new JobScoreHud(this.pageInfo, this.observerManager);
+            scoreHud.initialize();
+            this.features.push(scoreHud);
+          } catch (e) {
+            console.debug('[BossHelper] JobScoreHud init failed:', e);
           }
         }
 

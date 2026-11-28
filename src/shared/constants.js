@@ -30,6 +30,8 @@ export const DEFAULT_FEATURE_FLAGS = {
   greetingInjection: true,
   quickReply: true,
   jobBadges: true,
+  jobScoreHud: true,
+  autoCaptureBrowse: false,
   messageClassification: true,
   appTracking: true,
 };

@@ -7,10 +7,14 @@ export const MSG = {
   // === Content → Background ===
   /** 记录一次投递 */
   RECORD_APPLICATION: 'RECORD_APPLICATION',
+  /** 记录收藏职位 */
+  RECORD_FAVORITE: 'RECORD_FAVORITE',
   /** 记录一条聊天消息 */
   RECORD_MESSAGE: 'RECORD_MESSAGE',
   /** 请求对消息进行 AI 分类 */
   CLASSIFY_MESSAGE: 'CLASSIFY_MESSAGE',
+  /** 通过后台代理请求 AI 对话补全 */
+  AI_CHAT_COMPLETION: 'AI_CHAT_COMPLETION',
   /** 批量查询职位是否已投递 */
   CHECK_APPLIED: 'CHECK_APPLIED',
   /** 页面发生变化（SPA 导航） */
@@ -99,6 +103,8 @@ export function expectsResponse(msgType) {
   return [
     MSG.CHECK_APPLIED,
     MSG.CLASSIFY_MESSAGE,
+    MSG.AI_CHAT_COMPLETION,
+    MSG.RECORD_FAVORITE,
     MSG.GET_STATS,
     MSG.GET_APPLICATIONS,
     MSG.GET_CONVERSATIONS,

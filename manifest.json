@@ -62,7 +62,8 @@
         "src/**/*.js",
         "src/**/*.css",
         "lib/**",
-        "datasets/public/blacklist.json"
+        "datasets/public/blacklist.json",
+        "datasets/public/suite_rules.json"
       ],
       "matches": [
         "https://*.boss.cn/*",

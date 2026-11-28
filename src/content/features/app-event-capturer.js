@@ -1,10 +1,11 @@
 // ============================================================
-// app-event-capturer.js — 捕获投递和消息事件并记录到 IndexedDB
+// app-event-capturer.js — 捕获真实投递（立即沟通）、原生收藏和消息事件
 // ============================================================
 
-import { SELECTORS, findElement } from '../dom-selectors.js';
+import { SELECTORS, findElement, resolvePlatform } from '../dom-selectors.js';
 import { PAGE_TYPES } from '../../shared/constants.js';
 import { MSG, SOURCE, buildMessage } from '../../shared/message-protocol.js';
+import { normalizeCity } from '../../shared/job-scorer.js';
 import { sendToBackground, extractJobIdFromElement, extractConversationIdFromUrl } from '../../shared/utils.js';
 
 export class AppEventCapturer {
@@ -12,14 +13,19 @@ export class AppEventCapturer {
     this.pageInfo = pageInfo;
     this.observerManager = observerManager;
     this.capturedMessages = new Map(); // 消息去重
-    this._onCommunicateClick = this._onCommunicateClick.bind(this);
+    this._onDocumentClick = this._onDocumentClick.bind(this);
+    this._clickBound = false;
   }
 
   initialize() {
     const { pageType } = this.pageInfo;
 
-    if (pageType === PAGE_TYPES.JOB_DETAIL) {
-      this._bindCommunicationButton();
+    if (
+      pageType === PAGE_TYPES.JOB_DETAIL ||
+      pageType === PAGE_TYPES.JOB_LIST ||
+      pageType === PAGE_TYPES.CANDIDATE_HOME
+    ) {
+      this._bindActionButtons();
     }
 
     if (pageType === PAGE_TYPES.CHAT) {
@@ -28,26 +34,46 @@ export class AppEventCapturer {
   }
 
   /**
-   * 绑定"立即沟通"按钮的点击事件
+   * 绑定"立即沟通"和原生"收藏/感兴趣"按钮点击事件
    */
-  _bindCommunicationButton() {
-    // 使用事件委托，因为按钮可能延迟渲染
-    document.addEventListener('click', (e) => {
-      const btn = e.target.closest('a[ka*="start-im"], a.btn-start-chat, a.btn-start-im');
-      if (!btn) {
-        // 检查点击的元素或父元素是否包含"立即沟通"文字
-        const textEl = e.target.closest?.('a, button');
-        if (textEl) {
-          const text = textEl.textContent?.trim() || '';
-          if (!text.includes('立即沟通') && !text.includes('立即沟通')) {
-            return;
-          }
-        } else {
-          return;
-        }
-      }
+  _bindActionButtons() {
+    if (this._clickBound || typeof document === 'undefined') return;
+    this._clickBound = true;
+    document.addEventListener('click', this._onDocumentClick, true);
+  }
+
+  _onDocumentClick(e) {
+    const target = e?.target;
+    if (!target) return;
+    // 忽略插件自身悬浮窗内部的点击
+    if (target.closest?.('#bh-ai-assistant')) return;
+
+    if (this._isCommunicateTrigger(target)) {
       this._onCommunicateClick(e);
-    }, true); // 捕获阶段，确保先于 BOSS 的处理函数
+      return;
+    }
+
+    if (this._isFavoriteTrigger(target)) {
+      this._onFavoriteClick(e);
+    }
+  }
+
+  _isCommunicateTrigger(target) {
+    if (target.closest?.('a[ka*="start-im"], a.btn-start-chat, a.btn-start-im')) {
+      return true;
+    }
+    const textEl = target.closest?.('a, button');
+    const text = textEl?.textContent?.trim() || '';
+    return text.includes('立即沟通') || text.includes('继续沟通');
+  }
+
+  _isFavoriteTrigger(target) {
+    if (target.closest?.('a[ka*="collect"], .btn-interest, [class*="collect"]')) {
+      return true;
+    }
+    const textEl = target.closest?.('a, button');
+    const text = textEl?.textContent?.trim() || '';
+    return text === '收藏' || text === '感兴趣' || text.includes('收藏职位');
   }
 
   /**
@@ -55,7 +81,7 @@ export class AppEventCapturer {
    */
   async _onCommunicateClick(event) {
     try {
-      const jobInfo = this._extractJobInfoFromDetail();
+      const jobInfo = this._extractJobInfo(event?.target);
       window.__bhDebug?.('log', '捕获投递事件: jobId=' + jobInfo.jobId + ' position=' + jobInfo.positionName);
 
       if (!jobInfo.jobId) {
@@ -63,7 +89,6 @@ export class AppEventCapturer {
         return;
       }
 
-      // 避免重复记录（短时间内同一职位只记录一次）
       const key = `apply-${jobInfo.jobId}`;
       if (this._isDuplicate(key, 3000)) return;
 
@@ -75,16 +100,20 @@ export class AppEventCapturer {
         companyName: jobInfo.companyName,
         companyId: '',
         salary: jobInfo.salary,
+        city: jobInfo.city,
+        platform: jobInfo.platform,
+        jdText: jobInfo.jdText,
+        recordSource: 'communicate',
         applyTime: Date.now(),
         status: 'sent',
         lastUpdated: Date.now(),
-        url: window.location.href,
+        url: jobInfo.url,
         conversationId: null,
         greetingUsed: '',
         notes: '',
       };
 
-      const result = await sendToBackground(buildMessage(MSG.RECORD_APPLICATION, application));
+      const result = await sendToBackground(buildMessage(MSG.RECORD_APPLICATION, application, SOURCE.CONTENT));
       if (result?.success) {
         window.__bhDebug?.('log', '✅ 投递已记录: ' + application.jobTitle + ' @ ' + application.companyName);
       } else {
@@ -92,6 +121,41 @@ export class AppEventCapturer {
       }
     } catch (err) {
       window.__bhDebug?.('error', '记录投递失败: ' + (err?.message || JSON.stringify(err) || '未知错误'));
+    }
+  }
+
+  /**
+   * 处理原生"收藏 / 感兴趣"点击
+   */
+  async _onFavoriteClick(event) {
+    try {
+      const jobInfo = this._extractJobInfo(event?.target);
+      if (!jobInfo.positionName && !jobInfo.companyName && !jobInfo.jobId) return;
+
+      const dedupKey = `fav-${jobInfo.jobId || `${jobInfo.companyName}|${jobInfo.positionName}`}`;
+      if (this._isDuplicate(dedupKey, 3000)) return;
+
+      const favoritePayload = {
+        jobId: jobInfo.jobId,
+        positionName: jobInfo.positionName,
+        companyName: jobInfo.companyName,
+        salary: jobInfo.salary,
+        city: jobInfo.city,
+        location: jobInfo.location,
+        platform: jobInfo.platform,
+        description: jobInfo.jdText,
+        jdText: jobInfo.jdText,
+        url: jobInfo.url,
+        recordSource: 'favorite',
+        favoritedAt: Date.now(),
+      };
+
+      const result = await sendToBackground(buildMessage(MSG.RECORD_FAVORITE, favoritePayload, SOURCE.CONTENT));
+      if (result?.success) {
+        window.__bhDebug?.('log', '⭐ 已记录原生收藏: ' + favoritePayload.positionName + ' @ ' + favoritePayload.companyName);
+      }
+    } catch (err) {
+      window.__bhDebug?.('error', '记录收藏失败: ' + (err?.message || '未知错误'));
     }
   }
 
@@ -142,17 +206,65 @@ export class AppEventCapturer {
   // ==================== 工具方法 ====================
 
   /**
+   * 从详情页或搜索页右侧详情抽屉提取职位信息
+   */
+  _extractJobInfo(triggerEl = null) {
+    const searchBox = triggerEl?.closest?.('.job-detail-box') ||
+      (this.pageInfo.pageType !== PAGE_TYPES.JOB_DETAIL ? document.querySelector?.('.job-detail-box') : null);
+
+    if (searchBox) {
+      const sel = SELECTORS.searchDetail;
+      const positionName = this._safeText(findElement(sel.positionName, searchBox));
+      const companyName = this._safeText(findElement(sel.companyName, searchBox));
+      const salary = this._safeText(findElement(sel.salary, searchBox));
+      const location = this._safeText(findElement(sel.location, searchBox));
+      const jdText = this._safeText(findElement(sel.jobDescription, searchBox)).substring(0, 2000);
+      const jobId = extractJobIdFromElement(searchBox) ||
+        extractJobIdFromElement(triggerEl) ||
+        this.pageInfo.jobId ||
+        `unknown_${Date.now()}`;
+
+      return {
+        positionName,
+        companyName,
+        salary,
+        location,
+        city: normalizeCity(location),
+        platform: resolvePlatform(window.location.href),
+        jdText,
+        jobId,
+        url: window.location.href,
+      };
+    }
+
+    return this._extractJobInfoFromDetail();
+  }
+
+  /**
    * 从职位详情页提取职位信息
    */
   _extractJobInfoFromDetail() {
     const positionName = this._safeText(findElement(SELECTORS.jobDetail.positionName));
     const companyName = this._safeText(findElement(SELECTORS.jobDetail.companyName));
     const salary = this._safeText(findElement(SELECTORS.jobDetail.salary));
+    const location = this._safeText(findElement(SELECTORS.jobDetail.location));
+    const jdEl = findElement(SELECTORS.jobDetail.jobDescription);
+    const jdText = (jdEl?.innerText || jdEl?.textContent || '').trim().substring(0, 2000);
     const jobId = extractJobIdFromElement(document.body) ||
       this.pageInfo.jobId ||
       `unknown_${Date.now()}`;
 
-    return { positionName, companyName, salary, jobId };
+    return {
+      positionName,
+      companyName,
+      salary,
+      location,
+      city: normalizeCity(location),
+      platform: resolvePlatform(window.location.href),
+      jdText,
+      jobId,
+      url: window.location.href,
+    };
   }
 
   /**
@@ -189,7 +301,6 @@ export class AppEventCapturer {
     const lastTime = this.capturedMessages.get(key);
     if (lastTime && Date.now() - lastTime < windowMs) return true;
     this.capturedMessages.set(key, Date.now());
-    // 清理过期条目
     if (this.capturedMessages.size > 500) {
       const cutoff = Date.now() - 60000;
       for (const [k, t] of this.capturedMessages) {
@@ -205,7 +316,6 @@ export class AppEventCapturer {
 
   _parseTime(timeStr) {
     if (!timeStr) return null;
-    // 尝试解析常见时间格式
     const now = new Date();
     const match = timeStr.match(/(\d{1,2}):(\d{2})/);
     if (match) {
@@ -218,6 +328,10 @@ export class AppEventCapturer {
 
   destroy() {
     this.capturedMessages.clear();
-    this.observerManager.unregister('chat-messages');
+    if (this._clickBound && typeof document !== 'undefined') {
+      document.removeEventListener('click', this._onDocumentClick, true);
+      this._clickBound = false;
+    }
+    this.observerManager?.unregister?.('chat-messages');
   }
 }

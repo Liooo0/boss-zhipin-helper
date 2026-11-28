@@ -1,10 +1,8 @@
 {
   "name": "boss-zhipin-helper",
   "version": "1.0.0",
+  "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.js"
-  },
-  "devDependencies": {
-    "ssh2": "^1.17.0"
   }
 }

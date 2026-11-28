@@ -5,16 +5,12 @@
 // AI 对话历史按岗位关联，可切换
 // ============================================================
 
-import { SELECTORS, findElement } from '../dom-selectors.js';
+import { SELECTORS, findElement, resolvePlatform } from '../dom-selectors.js';
+import { DEFAULT_FEATURE_FLAGS } from '../../shared/constants.js';
 import { MSG, SOURCE, buildMessage } from '../../shared/message-protocol.js';
-import { sendToBackground, setReactInputValue } from '../../shared/utils.js';
-
-const AI_TIMEOUT = 15000;
-
-function getAIEndpoint(provider) {
-  if (provider === 'mimo') return 'https://api.xiaomimimo.com/v1/chat/completions';
-  return 'https://api.deepseek.com/chat/completions';
-}
+import { JobScorer, buildVerifyScheduleScript, normalizeCity } from '../../shared/job-scorer.js';
+import { upsertSavedJob, removeFavoriteJob, findMatchingJobIndex } from '../../shared/job-records.js';
+import { sendToBackground, setReactInputValue, extractJobIdFromElement } from '../../shared/utils.js';
 
 export class AIReplyAssistant {
   constructor(pageInfo) {
@@ -23,8 +19,10 @@ export class AIReplyAssistant {
     this.shadowRoot = null;
     this.visible = false;
     this.userSettings = {};
-    this.savedJobs = [];           // 所有已保存的岗位
-    this.selectedJob = null;      // 当前选中的岗位
+    this.featureFlags = { ...DEFAULT_FEATURE_FLAGS };
+    this.jobScorer = new JobScorer();
+    this.savedJobs = [];           // 所有已保存的岗位（收藏/沟通/开启路过采集时保存）
+    this.selectedJob = null;      // 当前选中的岗位（可能仅在内存中，不落盘）
     this.aiHistory = [];          // 当前岗位的 AI 对话历史
     this.messages = [];           // BOSS 聊天记录
     this.isLoading = false;
@@ -49,40 +47,25 @@ export class AIReplyAssistant {
 
   async _loadData() {
     try {
-      // 用户设置
-      const settingsRes = await sendToBackground(buildMessage(MSG.GET_SETTINGS, {}));
+      // 用户设置 + 功能开关 + 评分规则
+      const [settingsRes, flagsRes] = await Promise.all([
+        sendToBackground(buildMessage(MSG.GET_SETTINGS, {}, SOURCE.CONTENT)),
+        sendToBackground(buildMessage(MSG.GET_FEATURE_FLAGS, {}, SOURCE.CONTENT)).catch(() => null),
+      ]);
       this.userSettings = settingsRes?.payload || {};
       this._replyMode = this.userSettings.replyMode || 'professional';
+      this.featureFlags = { ...DEFAULT_FEATURE_FLAGS, ...(flagsRes?.payload || {}) };
+      await this.jobScorer.loadRules().catch(() => null);
 
       // 已保存的岗位列表
       const { bh_jobs } = await chrome.storage.local.get('bh_jobs');
       this.savedJobs = bh_jobs || [];
 
-      // 职位详情页：直接从页面提取 JD 并匹配已有记录
+      // 职位详情页：提取 JD，仅在内存选中或命中已有收藏/沟通记录时更新
       if (this.pageInfo.pageType === 'job_detail') {
         const currentJob = this._extractCurrentPageJob();
         if (currentJob && currentJob.description) {
-          // 在已保存记录中查找匹配
-          const matched = this.savedJobs.find(j =>
-            j.companyName === currentJob.companyName &&
-            j.positionName === currentJob.positionName
-          );
-          if (matched) {
-            // 更新匹配记录的 JD（可能之前没抓到）
-            matched.description = currentJob.description;
-            matched.salary = currentJob.salary || matched.salary;
-            await chrome.storage.local.set({ bh_jobs: this.savedJobs });
-            this.selectedJob = matched;
-          } else {
-            // 新岗位，加入列表
-            this.selectedJob = currentJob;
-            this.savedJobs.unshift(currentJob);
-            // 异步保存
-            const max = this.userSettings?.maxJobs || 30;
-            const pinned = this.savedJobs.filter(j => j.pinned);
-            const unpinned = this.savedJobs.filter(j => !j.pinned);
-            chrome.storage.local.set({ bh_jobs: [...pinned, ...unpinned.slice(0, max)] });
-          }
+          await this._upsertJobAndSelect(currentJob);
           this._view = 'chat';
           window.__bhDebug?.('log', '📋 当前职位: ' + currentJob.positionName + ' JD=' + (currentJob.description || '').length + '字');
         }
@@ -145,11 +128,18 @@ export class AIReplyAssistant {
     const posEl = findElement(SELECTORS.jobDetail.positionName);
     const compEl = findElement(SELECTORS.jobDetail.companyName);
     const salEl = findElement(SELECTORS.jobDetail.salary);
+    const locEl = findElement(SELECTORS.jobDetail.location);
+    const location = (locEl?.textContent || '').trim();
 
     return {
+      jobId: extractJobIdFromElement(document.body) || this.pageInfo?.jobId || '',
       positionName: (posEl?.textContent || '').trim().substring(0, 50),
       companyName: (compEl?.textContent || '').trim().substring(0, 50),
       salary: (salEl?.textContent || '').trim(),
+      location,
+      city: normalizeCity(location),
+      platform: resolvePlatform(window.location.href),
+      url: window.location.href,
       description: desc,
       savedAt: Date.now(),
       pinned: false,
@@ -157,26 +147,25 @@ export class AIReplyAssistant {
   }
 
   /**
-   * 去重保存并选中岗位
+   * 选中当前浏览岗位：
+   * - 若已存在于收藏/沟通列表，更新其 JD 并持久化
+   * - 仅当 autoCaptureBrowse === true 时自动写入 chrome.storage.local；默认仅放内存
    */
   async _upsertJobAndSelect(job) {
-    const matched = this.savedJobs.find(j =>
-      j.companyName === job.companyName && j.positionName === job.positionName
+    const allowCreate = this.featureFlags?.autoCaptureBrowse === true;
+    const maxJobs = this.userSettings?.maxJobs || 30;
+    const { jobs, record, changed } = upsertSavedJob(
+      this.savedJobs,
+      { ...job, recordSource: 'browse' },
+      { allowCreate, maxJobs }
     );
-    if (matched) {
-      // 更新已有记录
-      if (job.description) matched.description = job.description;
-      if (job.salary) matched.salary = job.salary;
-      if (job.location) matched.location = job.location;
-      await chrome.storage.local.set({ bh_jobs: this.savedJobs });
-      this.selectedJob = matched;
+
+    if (changed && record) {
+      this.savedJobs = jobs;
+      this.selectedJob = record;
+      await chrome.storage.local.set({ bh_jobs: jobs });
     } else {
       this.selectedJob = job;
-      this.savedJobs.unshift(job);
-      const max = this.userSettings?.maxJobs || 30;
-      const pinned = this.savedJobs.filter(j => j.pinned);
-      const unpinned = this.savedJobs.filter(j => !j.pinned);
-      chrome.storage.local.set({ bh_jobs: [...pinned, ...unpinned.slice(0, max)] });
     }
   }
 
@@ -196,12 +185,17 @@ export class AIReplyAssistant {
 
     const desc = (descEl?.innerText || '').trim().substring(0, 2000);
     if (!desc || desc.length < 50) return null; // 详情面板可能还没加载完
+    const location = (locEl?.textContent || '').trim();
 
     return {
+      jobId: extractJobIdFromElement(box) || this.pageInfo?.jobId || '',
       positionName: (posEl?.textContent || '').trim().substring(0, 50),
       companyName: (compEl?.textContent || '').trim().substring(0, 50),
       salary: (salEl?.textContent || '').trim(),
-      location: (locEl?.textContent || '').trim(),
+      location,
+      city: normalizeCity(location),
+      platform: resolvePlatform(window.location.href),
+      url: window.location.href,
       description: desc,
       savedAt: Date.now(),
       pinned: false,
@@ -214,10 +208,10 @@ export class AIReplyAssistant {
   _watchSearchPageDetail() {
     const handleJobCardClick = () => {
       // 延迟等待 React 渲染右侧面板
-      setTimeout(() => {
+      setTimeout(async () => {
         const job = this._extractSearchPageJob();
         if (job) {
-          this._upsertJobAndSelect(job);
+          await this._upsertJobAndSelect(job);
           this._view = 'chat';
           window.__bhDebug?.('log', '📋 搜索页选中岗位: ' + job.positionName + ' JD=' + job.description.length + '字');
           this._render();
@@ -242,13 +236,13 @@ export class AIReplyAssistant {
           if (node.classList?.contains('job-detail-box') ||
               node.querySelector?.('.job-detail-box')) {
             clearTimeout(detailTimer);
-            detailTimer = setTimeout(() => {
+            detailTimer = setTimeout(async () => {
               const job = this._extractSearchPageJob();
               if (job) {
                 if (!this.selectedJob ||
                     this.selectedJob.positionName !== job.positionName ||
                     this.selectedJob.companyName !== job.companyName) {
-                  this._upsertJobAndSelect(job);
+                  await this._upsertJobAndSelect(job);
                   this._view = 'chat';
                   window.__bhDebug?.('log', '📋 详情面板更新: ' + job.positionName);
                   this._render();
@@ -262,13 +256,13 @@ export class AIReplyAssistant {
       for (const m of mutations) {
         if (m.target.closest?.('.job-detail-box') && m.type === 'childList') {
           clearTimeout(detailTimer);
-          detailTimer = setTimeout(() => {
+          detailTimer = setTimeout(async () => {
             const job = this._extractSearchPageJob();
             if (job) {
               if (!this.selectedJob ||
                   this.selectedJob.positionName !== job.positionName ||
                   this.selectedJob.companyName !== job.companyName) {
-                this._upsertJobAndSelect(job);
+                await this._upsertJobAndSelect(job);
                 this._view = 'chat';
                 window.__bhDebug?.('log', '📋 详情面板更新: ' + job.positionName);
                 this._render();
@@ -389,6 +383,7 @@ export class AIReplyAssistant {
           border-radius: 8px; background: rgba(255,255,255,0.6); cursor: pointer;
           transition: all 0.2s ease; font-weight: 500; }
         .chat-header button:hover { border-color: rgba(102,126,234,0.2); color: #667eea; }
+        .chat-header .fav-btn.favorited { background: rgba(250,173,20,0.16); border-color: rgba(250,173,20,0.45); color: #ad6800; font-weight: 600; }
 
         .history-section { max-height: 220px; overflow-y: auto; padding: 10px 16px; }
         .section-label { font-size: 11px; color: #8e8ea0; margin-bottom: 8px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; }
@@ -462,7 +457,7 @@ export class AIReplyAssistant {
         <div class="empty">
           <div class="icon">📋</div>
           <div>还没有保存任何职位</div>
-          <div class="hint">请先打开职位详情页面<br>系统会自动保存职位信息</div>
+          <div class="hint">点击「⭐ 收藏」或「立即沟通」后<br>系统会保存该岗位以便追踪和导出</div>
         </div>`;
     }
 
@@ -510,16 +505,28 @@ export class AIReplyAssistant {
       }).join('');
   }
 
+  _isSelectedJobFavorited() {
+    if (!this.selectedJob) return false;
+    const idx = findMatchingJobIndex(this.savedJobs, this.selectedJob);
+    if (idx === -1) return false;
+    const matched = this.savedJobs[idx];
+    return Boolean(matched?.recordSource === 'favorite' || matched?.favoritedAt || matched?.pinned);
+  }
+
   _renderChat() {
     const job = this.selectedJob || {};
     const jdPreview = (job.description || '').substring(0, 400);
     const hasAi = this.aiHistory.length > 0;
+    const isFav = this._isSelectedJobFavorited();
 
     return `
       <div class="chat-area">
         <div class="chat-header">
           <span class="title">${this._esc(job.positionName || '未匹配岗位')} @ ${this._esc(job.companyName || '')}</span>
-          <span style="color:#999;font-size:11px;">${hasAi ? this.aiHistory.length + '条记录' : ''}</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button id="bh-ai-favorite" class="fav-btn ${isFav ? 'favorited' : ''}" title="收藏岗位">${isFav ? '★ 已收藏' : '⭐ 收藏'}</button>
+            <span style="color:#999;font-size:11px;">${hasAi ? this.aiHistory.length + '条记录' : ''}</span>
+          </div>
         </div>
 
         <div class="history-section" id="bh-ai-scroll">
@@ -546,6 +553,7 @@ export class AIReplyAssistant {
             <button class="btn primary" id="bh-ai-send">🤖 发送给AI</button>
             <button class="btn" id="bh-ai-regenerate" ${!this._lastUserInput ? 'disabled' : ''} style="${!this._lastUserInput ? 'opacity:0.4;' : ''}">🔄 重新生成</button>
             <button class="btn" id="bh-ai-greet" style="${!this.selectedJob?.description ? 'opacity:0.4;' : ''}">👋 打招呼</button>
+            <button class="btn" id="bh-ai-verify-schedule">🛡️ 核实双休/加班费</button>
             <button class="btn" id="bh-ai-fill" style="margin-left:auto;">✏️ 填入聊天框</button>
           </div>
         </div>
@@ -618,6 +626,8 @@ export class AIReplyAssistant {
       }
       if (e.target.id === 'bh-ai-send') this._generateReply(false);
       if (e.target.id === 'bh-ai-greet') this._autoGenerateGreeting();
+      if (e.target.id === 'bh-ai-verify-schedule') this._generateScheduleVerifyScript();
+      if (e.target.id === 'bh-ai-favorite') this._toggleFavoriteSelectedJob();
       if (e.target.id === 'bh-ai-regenerate' && this._lastUserInput) this._generateReply(true);
       if (e.target.id === 'bh-ai-fill') {
         this._fillToChatInput(this._lastAiReply || '');
@@ -691,13 +701,6 @@ export class AIReplyAssistant {
       this._lastUserInput = text;
     }
 
-    const provider = this.userSettings.aiProvider || 'deepseek';
-    const apiKey = provider === 'mimo' ? this.userSettings.mimoApiKey : this.userSettings.deepseekApiKey;
-    if (!apiKey) {
-      window.__bhDebug?.('error', '未配置 ' + (provider === 'mimo' ? 'MIMO' : 'DeepSeek') + ' API Key');
-      return;
-    }
-
     this.isLoading = true;
     const sendBtn = root.getElementById('bh-ai-send');
     const regenBtn = root.getElementById('bh-ai-regenerate');
@@ -705,7 +708,7 @@ export class AIReplyAssistant {
     if (regenBtn) { regenBtn.disabled = true; regenBtn.textContent = '⏳ ...'; }
 
     try {
-      const reply = await this._callAI(text, apiKey);
+      const reply = await this._callAI(text);
       this._lastAiReply = reply;
       window.__bhDebug?.('log', 'AI回复(' + (regenerate ? '重新生成' : '') + reply.length + '字 mode=' + this._replyMode + ')');
 
@@ -721,48 +724,22 @@ export class AIReplyAssistant {
     }
   }
 
-  async _callAI(userMessage, apiKey) {
+  async _callAI(userMessage) {
     const provider = this.userSettings.aiProvider || 'deepseek';
-    const endpoint = getAIEndpoint(provider);
-    const model = provider === 'mimo' ? 'mimo-v2.5-pro' : 'deepseek-flash';
+    const res = await sendToBackground(buildMessage(MSG.AI_CHAT_COMPLETION, {
+      provider,
+      messages: [
+        { role: 'system', content: this._sysPrompt() },
+        { role: 'user', content: this._userPrompt(userMessage) },
+      ],
+      temperature: 0.7,
+      max_tokens: provider === 'mimo' ? 800 : 400,
+    }, SOURCE.CONTENT));
 
-    const controller = new AbortController();
-    // MiMo 推理模型需要更长时间（推理+生成两步），DeepSeek 15s 足够
-    const timeoutMs = provider === 'mimo' ? 45000 : AI_TIMEOUT;
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-
-    try {
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: 'system', content: this._sysPrompt() },
-            { role: 'user', content: this._userPrompt(userMessage) },
-          ],
-          temperature: 0.7, max_tokens: provider === 'mimo' ? 800 : 400,
-        }),
-        signal: controller.signal,
-      });
-
-      if (!resp.ok) {
-        const e = await resp.text().catch(() => '');
-        throw new Error('HTTP ' + resp.status + (e ? ': ' + e.substring(0, 150) : ''));
-      }
-
-      const data = await resp.json();
-      // MiMo 推理模型：content 可能为空，实际输出在 reasoning_content
-      const msg = data?.choices?.[0]?.message || {};
-      let content = msg.content || msg.reasoning_content || '';
-      if (!content && provider === 'mimo') {
-        // 兼容其他可能的字段名
-        content = msg.text || msg.reply || '';
-      }
-      return content || '(空)';
-    } finally {
-      clearTimeout(timeout);
+    if (!res?.success) {
+      throw new Error(res?.error || 'AI 请求失败');
     }
+    return res.payload?.content || '(空)';
   }
 
   /**
@@ -771,13 +748,6 @@ export class AIReplyAssistant {
   async _autoGenerateGreeting() {
     if (!this.selectedJob?.description) return;
     if (this.isLoading) return; // 防止重复点击
-
-    const provider = this.userSettings.aiProvider || 'deepseek';
-    const apiKey = provider === 'mimo' ? this.userSettings.mimoApiKey : this.userSettings.deepseekApiKey;
-    if (!apiKey) {
-      window.__bhDebug?.('error', '未配置 ' + (provider === 'mimo' ? 'MIMO' : 'DeepSeek') + ' API Key');
-      return;
-    }
 
     this.isLoading = true;
     const root = this.shadowRoot;
@@ -788,7 +758,7 @@ export class AIReplyAssistant {
     const text = '请为这个岗位生成一个打招呼语';
     this._lastUserInput = text;
     try {
-      const reply = await this._callAI(text, apiKey);
+      const reply = await this._callAI(text);
       this._lastAiReply = reply;
       await this._saveAIConversation(text, reply);
       this._render();
@@ -799,6 +769,76 @@ export class AIReplyAssistant {
       this.isLoading = false;
       if (greetBtn) { greetBtn.disabled = false; greetBtn.textContent = '👋 打招呼'; }
     }
+  }
+
+  /**
+   * 一键生成「双休/加班费/工作节奏」核实话术（纯本地规则，无需 API Key）
+   */
+  async _generateScheduleVerifyScript() {
+    const job = this.selectedJob || {};
+    if (!this.jobScorer.loaded) {
+      await this.jobScorer.loadRules().catch(() => null);
+    }
+    const scoreResult = this.jobScorer.score(job);
+    const script = buildVerifyScheduleScript(job, scoreResult, this._replyMode);
+    this._lastAiReply = script;
+
+    await this._saveAIConversation('核实双休/加班费与工作节奏', script);
+    this._fillToChatInput(script);
+    this._render();
+    window.__bhDebug?.('log', '🛡️ 已生成双休/加班费核实话术 (' + scoreResult.scheduleStatus + ')');
+    return script;
+  }
+
+  /**
+   * 显式收藏 / 取消收藏当前岗位（仅收藏或沟通岗位才持久化到 bh_jobs）
+   */
+  async _toggleFavoriteSelectedJob() {
+    if (!this.selectedJob) return;
+    const isFav = this._isSelectedJobFavorited();
+
+    try {
+      if (isFav) {
+        const res = await sendToBackground(buildMessage(MSG.RECORD_FAVORITE, {
+          ...this.selectedJob,
+          remove: true,
+        }, SOURCE.CONTENT)).catch(() => null);
+
+        if (res?.success && Array.isArray(res.payload)) {
+          this.savedJobs = res.payload;
+        } else {
+          const { jobs } = removeFavoriteJob(this.savedJobs, this.selectedJob);
+          this.savedJobs = jobs;
+          await chrome.storage.local.set({ bh_jobs: jobs });
+        }
+        window.__bhDebug?.('log', '☆ 已取消收藏: ' + (this.selectedJob.positionName || ''));
+      } else {
+        const favPayload = {
+          ...this.selectedJob,
+          recordSource: 'favorite',
+          favoritedAt: Date.now(),
+        };
+        const res = await sendToBackground(buildMessage(MSG.RECORD_FAVORITE, favPayload, SOURCE.CONTENT)).catch(() => null);
+
+        if (res?.success && Array.isArray(res.payload)) {
+          this.savedJobs = res.payload;
+          if (res.record) this.selectedJob = res.record;
+        } else {
+          const { jobs, record } = upsertSavedJob(this.savedJobs, favPayload, {
+            allowCreate: true,
+            maxJobs: this.userSettings?.maxJobs || 30,
+          });
+          this.savedJobs = jobs;
+          if (record) this.selectedJob = record;
+          await chrome.storage.local.set({ bh_jobs: jobs });
+        }
+        window.__bhDebug?.('log', '⭐ 已收藏岗位: ' + (this.selectedJob.positionName || ''));
+      }
+    } catch (err) {
+      window.__bhDebug?.('warn', '收藏操作失败: ' + (err?.message || err));
+    }
+
+    this._render();
   }
 
   _sysPrompt() {

@@ -172,70 +172,27 @@ async function callDeepSeekForResume(resumeText, apiKey, provider = 'deepseek') 
   const maxLen = provider === 'mimo' ? 3000 : 8000;
   const text = resumeText.length > maxLen ? resumeText.substring(0, maxLen) : resumeText;
 
-  const endpoint = provider === 'mimo' ? 'https://api.xiaomimimo.com/v1/chat/completions' : 'https://api.deepseek.com/chat/completions';
-  const model = provider === 'mimo' ? 'mimo-v2.5-pro' : 'deepseek-flash';
-
-  const resp = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: 'system', content: `你是简历解析器。阅读简历文本，提取信息并输出JSON。只输出JSON，不要解释。` },
-        { role: 'user', content: `简历文本：
+  const res = await sendMsg(MSG.AI_CHAT_COMPLETION, {
+    provider,
+    apiKey,
+    messages: [
+      { role: 'system', content: `你是简历解析器。阅读简历文本，提取信息并输出JSON。只输出JSON，不要解释。` },
+      { role: 'user', content: `简历文本：
 ${text}
 
 请输出以下格式的JSON（找不到的字段填空字符串或空数组）：
 {"name":"","phone":"","email":"","education":[{"school":"","major":"","degree":"","time":""}],"experience":[{"company":"","position":"","time":"","description":""}],"projects":[{"name":"","role":"","description":""}],"skills":"","certificates":"","languages":"","summary":"","expectedSalary":""}` },
-      ],
-      // MiMo 推理模型需要更多 token（推理过程 + 最终输出）
-      temperature: 0.1, max_tokens: provider === 'mimo' ? 4000 : 1500,
-    }),
+    ],
+    temperature: 0.1,
+    max_tokens: provider === 'mimo' ? 4000 : 1500,
+    timeoutMs: provider === 'mimo' ? 45000 : 25000,
   });
 
-  if (!resp.ok) {
-    const errText = await resp.text().catch(() => '');
-    throw new Error('API请求失败: HTTP ' + resp.status + (errText ? ' — ' + errText.substring(0, 200) : ''));
-  }
-  const data = await resp.json();
-
-  // 诊断：打印完整响应结构（排查 MiMo 是否用了不同的字段名）
-  const msgObj = data?.choices?.[0]?.message || {};
-  console.log('[Resume] API响应结构:', JSON.stringify({
-    hasChoices: !!data?.choices,
-    choicesLen: data?.choices?.length,
-    hasMessage: !!data?.choices?.[0]?.message,
-    msgKeys: Object.keys(msgObj),
-    msgContent: msgObj.content,
-    msgText: msgObj.text,
-    msgReply: msgObj.reply,
-    choiceKeys: Object.keys(data?.choices?.[0] || {}),
-    altFields: Object.keys(data || {}).filter(k => !['choices', 'id', 'object', 'created', 'model'].includes(k)),
-  }));
-
-  // 兼容不同的 API 响应格式
-  // MiMo 是推理模型：content 可能为空，实际输出在 reasoning_content 中
-  const reasoningContent = data?.choices?.[0]?.message?.reasoning_content || '';
-  let content = data?.choices?.[0]?.message?.content
-    || data?.choices?.[0]?.message?.text
-    || data?.choices?.[0]?.message?.reply
-    || data?.choices?.[0]?.text
-    || data?.reply
-    || data?.data?.reply
-    || data?.message
-    || '';
-
-  // MiMo 推理模型特殊处理：content 为空时从 reasoning_content 提取
-  if (!content && reasoningContent) {
-    console.log('[Resume] content为空，从reasoning_content提取（总长' + reasoningContent.length + '）');
-    // reasoning_content 末尾通常包含最终输出，尝试从中提取 JSON
-    // 也记录末尾内容以便排查
-    console.log('[Resume] reasoning_content末尾500字:', reasoningContent.substring(Math.max(0, reasoningContent.length - 500)));
-    content = reasoningContent;
+  if (!res?.success) {
+    throw new Error('API请求失败: ' + (res?.error || '后台代理未返回成功'));
   }
 
-  console.log('[Resume] 提取到的content(前500字):', content.substring(0, 500));
-  console.log('[Resume] content总长度:', content.length, '是否为空:', !content);
+  let content = res?.payload?.content || '';
 
   // 用更健壮的方式提取 JSON（兼容 DeepSeek / MiMo 的各种返回格式）
   content = _extractJSON(content);

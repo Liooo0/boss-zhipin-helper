@@ -7,8 +7,11 @@
 import { db } from '../shared/db.js';
 import { MSG, SOURCE, validateMessage, buildResponse, buildErrorResponse } from '../shared/message-protocol.js';
 import { STORE_NAMES, DEFAULT_FEATURE_FLAGS, DEFAULT_GREETING_TEMPLATES, DEFAULT_REPLY_TEMPLATES, DATA_RETENTION_DAYS, STORAGE_KEYS } from '../shared/constants.js';
+import { buildAlignedExport } from '../shared/export-schema.js';
+import { upsertSavedJob, removeFavoriteJob } from '../shared/job-records.js';
 import { StatsAggregator } from './stats-aggregator.js';
 import { AIBridge } from './ai-bridge.js';
+import { requestAIChatCompletion } from './ai-proxy.js';
 import { registerAlarms } from './alarm-manager.js';
 
 // ==================== 初始化 ====================
@@ -57,6 +60,9 @@ async function _handleMessage(message, sender) {
     case MSG.RECORD_APPLICATION:
       return await _recordApplication(payload);
 
+    case MSG.RECORD_FAVORITE:
+      return await _recordFavorite(payload);
+
     case MSG.RECORD_MESSAGE:
       return await _recordMessage(payload);
 
@@ -99,9 +105,12 @@ async function _handleMessage(message, sender) {
     case MSG.TOGGLE_FEATURE:
       return await _toggleFeature(payload);
 
-    // === AI 分类 ===
+    // === AI 分类与代理 ===
     case MSG.CLASSIFY_MESSAGE:
       return await _classifyMessage(payload);
+
+    case MSG.AI_CHAT_COMPLETION:
+      return await requestAIChatCompletion(payload);
 
     // === 数据管理 ===
     case MSG.EXPORT_DATA:
@@ -135,6 +144,22 @@ async function _recordApplication(payload) {
   try {
     await db.put(STORE_NAMES.APPLICATIONS, payload);
 
+    // 同步记录到 bh_jobs（真实沟通来源）
+    try {
+      const { bh_jobs = [] } = await chrome.storage.local.get('bh_jobs');
+      const { jobs } = upsertSavedJob(
+        bh_jobs,
+        {
+          ...payload,
+          positionName: payload.jobTitle || payload.positionName,
+          description: payload.jdText || payload.description,
+          recordSource: 'communicate',
+        },
+        { allowCreate: true }
+      );
+      await chrome.storage.local.set({ bh_jobs: jobs });
+    } catch { /* ignore */ }
+
     // 如果有关联的 conversationId，更新 conversation
     if (payload.conversationId) {
       try {
@@ -158,6 +183,32 @@ async function _recordApplication(payload) {
     return { success: true, id: payload.id };
   } catch (err) {
     console.error('[BossHelper] Record application error:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+async function _recordFavorite(payload) {
+  try {
+    const { bh_jobs = [] } = await chrome.storage.local.get('bh_jobs');
+    if (payload?.remove === true || payload?.favorited === false) {
+      const { jobs } = removeFavoriteJob(bh_jobs, payload);
+      await chrome.storage.local.set({ bh_jobs: jobs });
+      return { success: true, favorited: false, payload: jobs };
+    }
+
+    const { jobs, record } = upsertSavedJob(
+      bh_jobs,
+      {
+        ...payload,
+        recordSource: 'favorite',
+        favoritedAt: payload?.favoritedAt || Date.now(),
+      },
+      { allowCreate: true }
+    );
+    await chrome.storage.local.set({ bh_jobs: jobs });
+    return { success: true, favorited: true, record, payload: jobs };
+  } catch (err) {
+    console.error('[BossHelper] Record favorite error:', err);
     return { success: false, error: err.message };
   }
 }
@@ -357,9 +408,12 @@ async function _saveSettings(settings) {
 async function _getFeatureFlags() {
   try {
     const { feature_flags } = await chrome.storage.local.get(STORAGE_KEYS.FEATURE_FLAGS);
-    return { success: true, payload: feature_flags || DEFAULT_FEATURE_FLAGS };
+    return {
+      success: true,
+      payload: { ...DEFAULT_FEATURE_FLAGS, ...(feature_flags || {}) },
+    };
   } catch {
-    return { success: true, payload: DEFAULT_FEATURE_FLAGS };
+    return { success: true, payload: { ...DEFAULT_FEATURE_FLAGS } };
   }
 }
 
@@ -404,6 +458,18 @@ async function _classifyMessage({ text, conversationId, context = {} }) {
 
 // ==================== 数据管理 ====================
 
+async function _loadSuiteRulesSafe() {
+  try {
+    if (chrome?.runtime?.getURL) {
+      const resp = await fetch(chrome.runtime.getURL('datasets/public/suite_rules.json'));
+      if (resp?.ok) {
+        return await resp.json();
+      }
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
 async function _exportData() {
   try {
     const applications = await db.getAll(STORE_NAMES.APPLICATIONS);
@@ -413,17 +479,28 @@ async function _exportData() {
 
     // 同时导出 chrome.storage.local 中的数据（职位信息 + AI对话历史）
     const { bh_jobs, bh_ai_history } = await chrome.storage.local.get(['bh_jobs', 'bh_ai_history']);
+    const savedJobs = bh_jobs || [];
+    const rules = await _loadSuiteRulesSafe();
+    const aligned = buildAlignedExport({
+      applications,
+      savedJobs,
+      conversations,
+      messages,
+      templates,
+      rules,
+    });
 
     return {
       success: true,
       payload: {
-        exportDate: new Date().toISOString(),
+        ...aligned,
+        exportDate: aligned.exported_at,
         version: '1.0.0',
         applications,
         conversations,
         messages,
         templates,
-        savedJobs: bh_jobs || [],
+        savedJobs,
         aiConversations: bh_ai_history || [],
       },
     };

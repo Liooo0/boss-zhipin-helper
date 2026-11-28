@@ -56,6 +56,8 @@ async function loadFeatureFlags() {
       setToggle('toggle-quick-reply', flags.quickReply !== false);
       setToggle('toggle-badges', flags.jobBadges !== false);
       setToggle('toggle-ai', flags.messageClassification !== false);
+      setToggle('toggle-job-score-hud', flags.jobScoreHud !== false);
+      setToggle('toggle-auto-capture-browse', flags.autoCaptureBrowse === true);
     }
   } catch {
     // 默认全部开启
@@ -80,6 +82,12 @@ function bindEvents() {
   });
   document.getElementById('toggle-ai').addEventListener('change', (e) => {
     toggleFeature('messageClassification', e.target.checked);
+  });
+  document.getElementById('toggle-job-score-hud').addEventListener('change', (e) => {
+    toggleFeature('jobScoreHud', e.target.checked);
+  });
+  document.getElementById('toggle-auto-capture-browse').addEventListener('change', (e) => {
+    toggleFeature('autoCaptureBrowse', e.target.checked);
   });
 
   // 打开完整面板（Side Panel）
