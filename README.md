@@ -1,16 +1,21 @@
 # BOSS 直聘助手 — AI 求职 Chrome 扩展
 
 > 自动生成招呼语、AI 对话辅助回复、智能岗位管理。让你的求职效率翻倍。
+>
+> **Origin / Attribution**: This project is based on [ConsoleSun/boss-zhipin-helper](https://github.com/ConsoleSun/boss-zhipin-helper) (MIT License) with subsequent extensions including Job Intelligence Suite integration, multi-model AI routing, company blacklist HUD, and automated tests/release pipeline.
 
 <p align="center">
   <b>🌐 AI 智能求职全链路套件 (Job Intelligence Suite)</b><br>
   <b>🧩 浏览器扩展 (JD即时提炼/AI回复)</b>
   &nbsp;•&nbsp;
-  <a href="https://github.com/Liooo0/job-hunter">🎯 Job Hunter (规则引擎/精准拟真投递)</a>
+  <a href="https://github.com/Liooo0/jobhunter-engine">⚙️ 评分引擎 (零依赖五维打分)</a>
+  &nbsp;•&nbsp;
+  <a href="https://github.com/Liooo0/job-fit-skill">🎯 Agent Skill (简历×JD分析)</a>
   &nbsp;•&nbsp;
   <a href="https://github.com/Liooo0/jobintel-dashboard">📊 决策仪表盘 (4.7 万条岗位判定复盘)</a>
 </p>
 
+[![CI](https://github.com/Liooo0/boss-zhipin-helper/actions/workflows/ci.yml/badge.svg)](https://github.com/Liooo0/boss-zhipin-helper/actions/workflows/ci.yml)
 [![Suite: Job Intelligence](https://img.shields.io/badge/Suite-Job_Intelligence-6366f1?style=flat-square)](https://github.com/Liooo0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 [![Chrome MV3](https://img.shields.io/badge/Chrome-MV3-green?style=flat-square)](https://developer.chrome.com/docs/extensions/mv3/)
@@ -155,6 +160,15 @@ boss-zhipin-helper/
 ├── icons/                        # 扩展图标
 └── lib/                          # 第三方库 (pdf.js)
 ```
+
+## 🧪 测试与发布
+
+```bash
+node --test tests/*.test.js   # 50 用例: 消息协议 / 模板引擎 / 平台选择器回退链 / 岗位评分与导出(无需 Chrome)
+```
+
+- GitHub Actions:每次 push / PR 自动跑全部测试
+- 发布:打 tag(`v1.1.0` 等)→ Actions 自动跑测试 → 打包 zip → 生成 GitHub Release
 
 ## 📄 License
 

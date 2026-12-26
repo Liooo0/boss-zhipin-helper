@@ -1,0 +1,27 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 跑全部测试
+        run: node --test tests/*.test.js
+      - name: 打包 Chrome 扩展
+        run: |
+          mkdir -p dist
+          zip -r dist/boss-zhipin-helper.zip manifest.json src styles lib icons _locales
+      - name: 发布 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/boss-zhipin-helper.zip
+          generate_release_notes: true
